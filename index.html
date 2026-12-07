@@ -265,7 +265,7 @@
   <div id="extraActions" style="margin-top:18px;display:grid;gap:10px;">
     <button id="bonusToggleBtn" class="secondary" type="button" aria-expanded="false" aria-controls="bonusGuessArea">🎯 Bonus: Interpret & Titel raten ▾</button>
     <div id="bonusGuessArea" class="panel hidden-section" style="text-align:left;margin-bottom:0;">
-      <label for="artistGuessInput" style="margin-bottom:4px;">🎯 Bonus: Interpret & Songtitel raten (nur Token, keine Punkte)</label>
+      <label for="artistGuessInput" style="margin-bottom:4px;">🎯 Bonus: Interpret & Songtitel raten (Bonus, keine Punkte)</label>
       <input type="text" id="artistGuessInput" placeholder="Interpret">
       <input type="text" id="titleGuessInput" placeholder="Songtitel" style="margin-bottom:0;">
     </div>
@@ -1181,7 +1181,7 @@ document.getElementById('startBtn').onclick=async()=>{
   }
   if(SONGS.length<names.length+5){alert('Zu wenige Lieder!');return;}
   deck=shuffle([...SONGS]);
-  players=names.map(n=>({name:n,timeline:[deck.pop()]}));
+  players=names.map(n=>({name:n,timeline:[deck.pop()],tokens:3}));
   winTarget=Math.min(parseInt(document.getElementById('winTarget').value)||10,SONGS.length);
   currentTurn=0;
   document.getElementById('setup').classList.add('hidden-section');
@@ -1218,14 +1218,14 @@ if(document.getElementById('multiplayerToggle').checked){
 
 let spotifyIFrameAPIReady=null, currentController=null, pendingTrackIdForApi=null;
 window.onSpotifyIframeApiReady=API=>{ spotifyIFrameAPIReady=API; if(pendingTrackIdForApi){createSpotifyController(pendingTrackIdForApi);pendingTrackIdForApi=null;} };
-function createSpotifyController(trackId){ const t=document.getElementById('spotifyEmbedTarget'); if(!t)return; if(!spotifyIFrameAPIReady){pendingTrackIdForApi=trackId;return;} spotifyIFrameAPIReady.createController(t,{uri:'spotify:track:'+trackId},c=>{ currentController=c; c.addListener('playback_update',e=>{ const o=document.getElementById('overlay'); if(o)o.textContent=e.data.isPaused?'▶':'⏸'; }); }); }
-function destroyCurrentController(){ if(currentController){try{currentController.destroy();}catch(e){}currentController=null;} }
+function createSpotifyController(trackId){ const t=document.getElementById('spotifyEmbedTarget'); if(!t)return; if(!spotifyIFrameAPIReady){pendingTrackIdForApi=trackId;return;} spotifyIFrameAPIReady.createController(t,{uri:'spotify:track:'+trackId},c=>{ if(!pendingCardActive || pendingSong?.id!==trackId){try{c.destroy();}catch(e){}return;} currentController=c; c.addListener('ready',()=>{if(currentController===c && pendingCardActive){try{c.play();}catch(e){}}}); c.addListener('playback_update',e=>{ const o=document.getElementById('overlay'); if(o)o.textContent=e.data.isPaused?'▶':'⏸'; }); }); }
+function destroyCurrentController(){ pendingTrackIdForApi=null; if(currentController){try{currentController.destroy();}catch(e){}currentController=null;} }
 
 function updateDeckCount(){ document.getElementById('deckCount').textContent='Noch '+deck.length+' Songs im Stapel'; }
 
 function renderScoreboard(){
   const sb=document.getElementById('scoreboard'); sb.innerHTML='';
-  players.forEach((p,idx)=>{ const b=document.createElement('div'); b.className='playerBadge'+(idx===currentTurn?' active':''); b.innerHTML=p.name+' <span class="count">'+p.timeline.length+'/'+winTarget+'</span>'; sb.appendChild(b); });
+  players.forEach((p,idx)=>{ const b=document.createElement('div'); b.className='playerBadge'+(idx===currentTurn?' active':''); b.innerHTML=p.name+' <span class="count">'+p.timeline.length+'/'+winTarget+'</span> · 🪙 '+(p.tokens??0); sb.appendChild(b); });
 }
 
 function drawSong(){
@@ -1240,7 +1240,7 @@ function drawSong(){
   document.getElementById('npLabel').textContent=players[currentTurn].name+' ist dran – Song laden...';
   document.getElementById('resultBanner').className='';
   document.getElementById('drawBtn').disabled=true;
-  document.getElementById('swapBtn').disabled=false;
+  document.getElementById('swapBtn').disabled=players[currentTurn].tokens<=0 || deck.length===0;
   document.getElementById('revealBtn').disabled=true;
   document.getElementById('nextTurnBtn').disabled=true;
   destroyCurrentController();
@@ -1251,7 +1251,7 @@ function drawSong(){
   addPendingCardToTimeline(); pushState();
 }
 document.getElementById('drawBtn').onclick=()=>drawSong();
-document.getElementById('swapBtn').onclick=()=>{ if(!pendingCardActive)return; if(deck.length===0){alert('Keine weiteren Songs!');return;} drawSong(); };
+document.getElementById('swapBtn').onclick=()=>{ if(!pendingCardActive || pendingIndex!==null || !players[currentTurn] || players[currentTurn].tokens<=0)return; if(deck.length===0){alert('Keine weiteren Songs!');return;} players[currentTurn].tokens--; renderScoreboard(); drawSong(); };
 
 function canChoosePlacement() {
   if (!pendingCardActive || pendingIndex !== null || !!stealMode || placementSending) return false;
@@ -1621,6 +1621,8 @@ function doReveal(remoteGuesses){
   let bm=''; if(ac&&tc) bm=' 🎯 Interpret & Titel richtig!'; else if(ac||tc) bm=' 🎯 Ein Bonus-Tipp richtig!';
   if(correct){
     players[currentTurn].timeline.push(pendingSong);
+    players[currentTurn].tokens=(players[currentTurn].tokens??0)+1;
+    bm+=' · +1 Token';
     const cardsNeeded = winTarget - players[currentTurn].timeline.length;
     const phrase = randomPhrase(cardsNeeded === 1 || cardsNeeded === 2 ? closeToWinPhrases : correctPhrases);
     banner.className='show ok'; banner.textContent='Richtig! "'+pendingSong.title+'" ist von '+pendingSong.year+'. '+phrase+bm;
@@ -1638,7 +1640,7 @@ function doReveal(remoteGuesses){
     tableAdvanceTimer=setTimeout(()=>{
       tableAdvanceTimer=null;
       if(document.body.classList.contains('table-mode') && !pendingCardActive && !document.getElementById('nextTurnBtn').disabled) doNextTurn();
-    },3000);
+    },6000);
   }
 }
 
@@ -1711,7 +1713,7 @@ function renderTableMode(){
     const idx=Number(side.dataset.team), p=players[idx]; if(!p)return;
     const active=idx===currentTurn;
     side.classList.toggle('active',active);
-    side.querySelector('.tableName').textContent=p.name+' · '+p.timeline.length+'/'+winTarget;
+    side.querySelector('.tableName').textContent=p.name+' · '+p.timeline.length+'/'+winTarget+' · 🪙 '+(p.tokens??0);
     side.querySelector('.tableStatus').textContent=(active?'Du bist dran':'Warte auf '+players[currentTurn].name)+' · '+deck.length+' Songs';
     const tl=side.querySelector('.tableScroll'), old=tl.scrollLeft; tl.replaceChildren();
     if(active){

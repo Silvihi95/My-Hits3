@@ -101,6 +101,27 @@
   }
   /* My-Hits ohne Klauen: keine Klau-Bedienelemente anzeigen. */
   #stealPanel, #stealToggleBtn, #stealCountdown, #stealEmergencyRevealBtn { display:none !important; }
+
+  #tableBoard { display:none; }
+  body.table-mode { padding:0; }
+  body.table-mode > h1, body.table-mode > .subtitle { display:none; }
+  body.table-mode #game { max-width:none; }
+  body.table-mode #game > :not(#tableBoard) { position:absolute; left:-10000px; width:320px; pointer-events:none; }
+  body.table-mode #tableBoard { display:grid; grid-template-rows:1fr 1fr; height:100vh; height:100dvh; gap:4px; padding:6px; }
+  .tableSide { min-height:0; min-width:0; overflow:auto; background:#142c40; border:2px solid #536474; border-radius:14px; padding:10px; display:flex; flex-direction:column; gap:6px; }
+  .tableSide.opposite { transform:rotate(180deg); }
+  .tableSide.active { border-color:#ffde59; }
+  .tableHeader { display:flex; justify-content:space-between; align-items:center; gap:8px; font-weight:700; }
+  .tableStatus { font-size:.82em; color:#ffde59; }
+  .tableScroll { overflow-x:auto; min-height:108px; flex:1 0 auto; display:flex; align-items:center; gap:5px; background:#091723; border-radius:10px; padding:6px; }
+  .tableScroll .card { width:92px; height:100px; }
+  .tableScroll .slot { height:100px; width:52px; min-width:52px; }
+  .tableActions { display:flex; flex-wrap:wrap; gap:5px; }
+  .tableActions button { flex:1 1 auto; font-size:.82em; padding:7px 10px; min-height:44px; }
+  .tableResult { font-size:.85em; min-height:1em; }
+  .tableBonus input { width:48%; padding:6px; margin:4px 1%; }
+  .tableExit { background:transparent; color:white; padding:4px 8px; min-height:32px; font-size:.8em; }
+  @media (orientation:portrait) { body.table-mode #tableBoard::before { content:'Bitte iPad ins Querformat drehen'; position:fixed; z-index:20; top:45%; left:10%; right:10%; background:#071019; padding:18px; text-align:center; border-radius:12px; pointer-events:none; } }
 </style>
 </head>
 <body>
@@ -174,7 +195,8 @@
     <input type="number" id="winTarget" value="10" min="3" max="45">
   </div>
   <div class="panel">
-    <h3>Mehrspieler</h3>
+    <h3>Spielmodus</h3>
+    <label style="display:flex;align-items:center;gap:8px;font-weight:normal;"><input type="checkbox" id="tableToggle"> iPad-Tischmodus (2 Teams, gegenüberliegend)</label>
     <label style="display:flex;align-items:center;gap:8px;font-weight:normal;margin-bottom:0;">
       <input type="checkbox" id="multiplayerToggle" style="width:auto;margin:0;"> Mit bis zu vier Handys synchronisieren
     </label>
@@ -450,6 +472,7 @@ function cancelPlaylist() {
 function abortGame() {
   if (mode === 'companion') { alert('Das Spiel kann nur am Hauptgerät beendet werden.'); return; }
   if (!confirm('Spiel wirklich abbrechen und neue Playlist laden?')) return;
+  disableTableMode();
   clearStealAutoTimer();
   if (mode === 'host' && db && roomCode) {
     db.ref('rooms/' + roomCode).remove().catch(console.error);
@@ -499,6 +522,7 @@ function checkWinner(idx) {
   if(players[idx] && players[idx].timeline.length >= winTarget){
     document.getElementById('game').classList.add('hidden-section');
     document.getElementById('winnerBox').classList.remove('hidden-section');
+    disableTableMode();
     document.getElementById('winnerText').textContent=players[idx].name+' gewinnt mit '+players[idx].timeline.length+' Karten! '+randomWinnerPhrase()+' Prost! 🍻';
     return true;
   }
@@ -1078,6 +1102,7 @@ document.getElementById('addPlayerBtn').onclick=()=>addPlayerRow('');
 
 document.getElementById('startBtn').onclick=async()=>{
   const names=[...playerInputs.querySelectorAll('input')].map(i=>i.value.trim()).filter(Boolean);
+  if(document.getElementById('tableToggle').checked && names.length !== 2){alert('Der Tischmodus benötigt genau zwei Teams.');return;}
   if(names.length<1){alert('Mindestens einen Spieler!');return;}
   if(document.getElementById('multiplayerToggle').checked && names.length < 2){
   alert('Für mehrere Handys brauchst du mindestens zwei Spieler!');
@@ -1119,6 +1144,7 @@ if(document.getElementById('multiplayerToggle').checked){
 
   generateRoomQR(roomCode);
 }
+  if(document.getElementById('tableToggle').checked) enableTableMode();
   renderScoreboard(); renderTimeline(); updateDeckCount(); pushState();
 };
 
@@ -1559,6 +1585,66 @@ function doNextTurn(){
   renderScoreboard(); renderTimeline(); pushState();
 }
 document.getElementById('nextTurnBtn').onclick=()=>{ if(isMultiplayer&&mode==='companion'){if(!isMyTurn())return;sendCompanionAction('nextTurn');}else{doNextTurn();} };
+
+
+// Tischmodus: eine Spiellogik, zwei Bedienoberflächen.
+let tableObserver = null;
+const tableToggle = document.getElementById('tableToggle');
+const multiToggle = document.getElementById('multiplayerToggle');
+tableToggle.addEventListener('change', () => { if(tableToggle.checked) multiToggle.checked=false; });
+multiToggle.addEventListener('change', () => { if(multiToggle.checked) tableToggle.checked=false; });
+function disableTableMode(){
+  if(tableObserver) tableObserver.disconnect();
+  tableObserver=null;
+  document.getElementById('tableBoard')?.remove();
+  document.body.classList.remove('table-mode');
+}
+function enableTableMode(){
+  disableTableMode();
+  mode=null; isMultiplayer=false;
+  document.body.classList.add('table-mode');
+  const board=document.createElement('div'); board.id='tableBoard';
+  [1,0].forEach(idx=>{
+    const side=document.createElement('section'); side.className='tableSide'+(idx===1?' opposite':''); side.dataset.team=idx;
+    side.innerHTML=`<div class="tableHeader"><span class="tableName"></span><span class="tableStatus"></span><button class="tableExit" type="button">✕ Beenden</button></div><div class="tableScroll"></div><div class="tableResult" role="status"></div><div class="tableActions"></div><details class="tableBonus"><summary>Bonus: Interpret & Titel</summary><input aria-label="Interpret" placeholder="Interpret"><input aria-label="Songtitel" placeholder="Songtitel"></details>`;
+    side.querySelector('.tableExit').onclick=abortGame;
+    const inputs=side.querySelectorAll('input');
+    inputs.forEach((input,i)=>input.addEventListener('input',()=>{if(currentTurn===idx)document.getElementById(i===0?'artistGuessInput':'titleGuessInput').value=input.value;}));
+    const actions=side.querySelector('.tableActions');
+    [['drawBtn','Song ziehen'],['play','▶ / ⏸'],['swapBtn','Tauschen'],['confirmPlacementBtn','Bestätigen'],['nextTurnBtn','Weiter']].forEach(([id,label])=>{
+      const b=document.createElement('button'); b.type='button'; b.dataset.action=id; b.textContent=label;
+      b.onclick=()=>{if(currentTurn!==idx||b.disabled)return;if(id==='play'){if(currentController)currentController.togglePlay();}else document.getElementById(id).click();}; actions.append(b);
+    });
+    board.append(side);
+  });
+  document.getElementById('game').append(board);
+  tableObserver=new MutationObserver(renderTableMode);
+  ['scoreboard','timeline','controls','resultBanner','npLabel','deckCount'].forEach(id=>tableObserver.observe(document.getElementById(id),{subtree:true,childList:true,attributes:true,characterData:true}));
+  renderTableMode();
+}
+function renderTableMode(){
+  const board=document.getElementById('tableBoard'); if(!board)return;
+  board.querySelectorAll('.tableSide').forEach(side=>{
+    const idx=Number(side.dataset.team), p=players[idx]; if(!p)return;
+    const active=idx===currentTurn;
+    side.classList.toggle('active',active);
+    side.querySelector('.tableName').textContent=p.name+' · '+p.timeline.length+'/'+winTarget;
+    side.querySelector('.tableStatus').textContent=(active?'Du bist dran':'Warte auf '+players[currentTurn].name)+' · '+deck.length+' Songs';
+    const tl=side.querySelector('.tableScroll'), old=tl.scrollLeft; tl.replaceChildren();
+    if(active){
+      [...document.getElementById('timeline').children].forEach(el=>{
+        const copy=el.cloneNode(true);
+        if(el.classList.contains('slot'))copy.onclick=()=>{if(currentTurn===idx&&canChoosePlacement()){draftPlacementIndex=Number(el.dataset.index);renderTimeline();}};
+        tl.append(copy);
+      });
+    }else [...p.timeline].sort((a,b)=>a.year-b.year).forEach(song=>tl.append(makeCardEl(song)));
+    tl.scrollLeft=old;
+    const result=document.getElementById('resultBanner');
+    side.querySelector('.tableResult').textContent=result.classList.contains('show')?result.textContent:'';
+    side.querySelectorAll('[data-action]').forEach(b=>{const id=b.dataset.action;b.disabled=!active||(id==='play'?!pendingCardActive:document.getElementById(id).disabled);});
+    side.querySelectorAll('input').forEach((input,i)=>{input.disabled=!active||!pendingCardActive;const value=active?document.getElementById(i===0?'artistGuessInput':'titleGuessInput').value:'';if(input.value!==value)input.value=value;});
+  });
+}
 
 if('serviceWorker' in navigator){ window.addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); }); }
 </script>
